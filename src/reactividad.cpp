@@ -20,6 +20,7 @@
 #define DURACION_VISTAZO_MIN_MS 600     // cuánto tiempo se queda mirando al costado
 #define DURACION_VISTAZO_MAX_MS 1200
 #define PROB_DOBLE_PARPADEO     20      // % de veces que parpadea dos veces
+#define TIEMPO_PULSACION_LARGA_MS 1000  // mantener el touch 1 s para hablar
 
 enum Zona { ZONA_NINGUNA, ZONA_MUY_CERCA, ZONA_CERCA, ZONA_MEDIA, ZONA_LEJOS, ZONA_REPOSO };
 enum EstadoReposo { DESPIERTO, MIRANDO_COSTADO, DORMIDO };
@@ -32,6 +33,8 @@ static unsigned long proximo_vistazo = 0;
 static unsigned long fin_vistazo = 0;
 static unsigned long ultima_actividad = 0;
 static unsigned long reposo_bloqueado_hasta = 0;
+static bool pedido_voz = false;      // se mantuvo el touch para hablar
+static bool ignorar_touch = false;   // ignora el touch hasta que lo suelten
 
 // true si ya llegó el momento 't' (funciona aunque millis() se desborde)
 static bool llego(unsigned long t)
@@ -60,6 +63,16 @@ void reactividad_mostrar_emocion_temporal(unsigned long ms)
     zona_anterior = ZONA_NINGUNA;   // al terminar, vuelve a dibujar el reposo
     estado_reposo = DESPIERTO;
     registrar_actividad();
+}
+
+bool reactividad_pedido_voz(void)
+{
+    if (pedido_voz)
+    {
+        pedido_voz = false;   // se consume una sola vez
+        return true;
+    }
+    return false;
 }
 
 // Comportamiento cuando no hay nadie cerca
@@ -119,9 +132,21 @@ static void actualizar_reposo(void)
 
 void actualizar_emocion_por_proximidad(int distancia)
 {
-    // ===== Touch =====
+       // ===== Touch =====
+    // Si ya se usó el toque, esperar a que lo suelten antes de aceptar otro
+    if (ignorar_touch)
+    {
+        if (touch_presionado())
+        {
+            return;
+        }
+        ignorar_touch = false;
+    }
+
     if (touch_presionado())
     {
+        registrar_actividad();
+
         if (estado_reposo == DORMIDO)
         {
             Serial.println("[REPOSO] Despertando!");
@@ -129,18 +154,29 @@ void actualizar_emocion_por_proximidad(int distancia)
         }
         else
         {
-            ejecutar_animacion_calabazas();
+            // Medir cuánto tiempo lo mantiene apretado (máximo 1 s)
+            unsigned long inicio = millis();
+            while (touch_presionado() && millis() - inicio < TIEMPO_PULSACION_LARGA_MS)
+            {
+                delay(10);
+            }
+
+            if (touch_presionado())
+            {
+                // Sigue apretado después de 1 s: quiere hablar
+                Serial.println("[TOUCH] Pulsacion larga: modo voz");
+                pedido_voz = true;
+            }
+            else
+            {
+                // Lo soltó antes: toque corto
+                ejecutar_animacion_calabazas();
+            }
         }
 
-        unsigned long inicio_espera = millis();
-        while (touch_presionado()&&millis()-inicio_espera < 2000)   // esperar a que suelte
-        {
-            delay(10);
-        }
-
-        registrar_actividad();
+        ignorar_touch = true;          // no repetir mientras siga apretado
         estado_reposo = DESPIERTO;
-        zona_anterior = ZONA_NINGUNA;   // fuerza a redibujar
+        zona_anterior = ZONA_NINGUNA;  // fuerza a redibujar
         return;
     }
 

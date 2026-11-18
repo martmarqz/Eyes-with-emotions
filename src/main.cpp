@@ -51,7 +51,10 @@ void loop()
     Serial.printf("Mic ADC: %d | ", obtener_nivel_mic());
     Serial.println(touch_presionado() ? "Touch presionado" : "Touch no presionado");
 
-    if (wifi_conectado() && digitalRead(SWITCH_PIN) == LOW)
+
+    bool quiere_hablar = reactividad_pedido_voz() || digitalRead(SWITCH_PIN) == LOW;
+
+    if (wifi_conectado() && quiere_hablar)
     {
         Serial.println("Escuchando... habla ahora (5 segundos)");
         dibujar_ojos_escuchando();
