@@ -4,6 +4,7 @@
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <ArduinoJson.h>
+#include <driver/i2s.h>
 
 bool ia_procesar_audio(const uint8_t* audio, size_t bytesAudio, RespuestaIA& respuesta)
 {
@@ -65,5 +66,73 @@ bool ia_procesar_audio(const uint8_t* audio, size_t bytesAudio, RespuestaIA& res
     respuesta.valor     = documento["valor"].as<String>();
     respuesta.respuesta = documento["respuesta"].as<String>();
 
+    return true;
+}
+
+bool ia_reproducir_respuesta(void)
+{
+    HTTPClient http;
+    http.begin(IA_AUDIO_URL);
+    http.setTimeout(IA_TIMEOUT_MS);
+
+    int codigo = http.GET();
+    Serial.printf("[AUDIO] HTTP codigo: %d\n", codigo);
+
+    if (codigo != HTTP_CODE_OK)
+    {
+        http.end();
+        return false;
+    }
+
+    int restante = http.getSize();   // bytes de audio (-1 si no se sabe)
+    Serial.printf("[AUDIO] Reproduciendo %d bytes\n", restante);
+
+    WiFiClient* stream = http.getStreamPtr();
+
+    int16_t mono[256];       // lo que llega del servidor (1 canal)
+    int16_t estereo[512];    // lo que va al amplificador (2 canales)
+
+    while (http.connected() && (restante > 0 || restante == -1))
+    {
+        size_t disponible = stream->available();
+        if (disponible == 0)
+        {
+            delay(1);
+            continue;
+        }
+
+        size_t a_leer = min(disponible, sizeof(mono));
+        a_leer &= ~((size_t)1);   // siempre un número par de bytes (muestras completas)
+        if (a_leer == 0)
+        {
+            delay(1);
+            continue;
+        }
+
+        int leidos = stream->readBytes((uint8_t*)mono, a_leer);
+        if (leidos <= 0)
+        {
+            break;
+        }
+        if (restante > 0)
+        {
+            restante -= leidos;
+        }
+
+        int n = leidos / 2;
+        for (int i = 0; i < n; i++)
+        {
+            int16_t m = (int16_t)(mono[i] * VOLUMEN_VOZ);
+            estereo[2 * i] = m;
+            estereo[2 * i + 1] = m;
+        }
+
+        size_t escritos;
+        i2s_write(I2S_NUM_0, estereo, n * 4, &escritos, portMAX_DELAY);
+    }
+
+    http.end();
+    i2s_zero_dma_buffer(I2S_NUM_0);   // silencio al terminar
+    Serial.println("[AUDIO] Fin");
     return true;
 }

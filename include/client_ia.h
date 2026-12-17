@@ -17,4 +17,9 @@
  */
 bool ia_procesar_audio(const uint8_t* audio, size_t bytesAudio, RespuestaIA& respuesta);
 
+/**
+ * @brief Descarga la voz de la respuesta y la reproduce por el parlante
+ */
+bool ia_reproducir_respuesta(void);
+
 #endif

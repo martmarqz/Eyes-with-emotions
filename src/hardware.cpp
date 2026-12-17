@@ -7,6 +7,8 @@
 #include <SPI.h>
 #include <SD.h>
 #include <driver/adc.h>
+#include <driver/i2s.h>
+#include "config.h"
 
 Adafruit_SSD1306 pantalla(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 
@@ -89,18 +91,34 @@ void inicializar_microsd(void)
 
 void inicializar_touch(void)
 {
-    pinMode(TOUCH_PIN, INPUT);
-
+    pinMode(TOUCH_PIN, INPUT_PULLDOWN);
     Serial.println("Iniciando sensor touch (TTP223)...");
 }
 
 void inicializar_amplificador(void)
 {
-    pinMode(AMP_BCLK, OUTPUT);
-    pinMode(AMP_LRC, OUTPUT);
-    pinMode(AMP_DOUT, OUTPUT);
+    i2s_config_t cfg = {};
+    cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
+    cfg.sample_rate = AUDIO_SALIDA_SAMPLE_RATE;
+    cfg.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
+    cfg.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
+    cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;
+    cfg.dma_buf_count = 8;
+    cfg.dma_buf_len = 256;
+    cfg.tx_desc_auto_clear = true;   // silencio cuando no hay datos
 
-    Serial.println("Amplificador listo...");
+    i2s_pin_config_t pines = {};
+    pines.mck_io_num = I2S_PIN_NO_CHANGE;
+    pines.bck_io_num = AMP_BCLK;
+    pines.ws_io_num = AMP_LRC;
+    pines.data_out_num = AMP_DOUT;
+    pines.data_in_num = I2S_PIN_NO_CHANGE;
+
+    esp_err_t e1 = i2s_driver_install(I2S_NUM_0, &cfg, 0, NULL);
+    esp_err_t e2 = i2s_set_pin(I2S_NUM_0, &pines);
+    i2s_zero_dma_buffer(I2S_NUM_0);
+
+    Serial.printf("Amplificador: %s / %s\n", esp_err_to_name(e1), esp_err_to_name(e2));
 }
 
 void inicializar_interruptor(void)

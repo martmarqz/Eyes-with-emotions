@@ -150,11 +150,20 @@ bool voz_procesar()
                   respuesta.comando.c_str(), respuesta.valor.c_str(),
                   respuesta.respuesta.c_str());
 
+        bool ok = true;
+
     if (respuesta.comando == "NINGUNO")
     {
         dibujar_ojos_neutros();
-        return true;
+    }
+    else
+    {
+        ok = ejecutar_comando(respuesta.comando, respuesta.valor);
     }
 
-    return ejecutar_comando(respuesta.comando, respuesta.valor);
+    // La voz sale por el parlante del robot, con la cara de la emoción en pantalla
+    ia_reproducir_respuesta();
+
+    return ok;
 }
+

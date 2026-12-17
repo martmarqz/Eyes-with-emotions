@@ -1,6 +1,6 @@
 /**
  * @file reactividad.cpp
- * @brief Reacciones según touch, proximidad y modo reposo (parpadeo, miradas, dormir)
+ * @brief Reacciones según touch, proximidad y modo reposo
  * @author Jose Monje
  */
 
@@ -12,20 +12,33 @@
 #include "special.h"
 
 // ===== Ajustes del modo reposo =====
-#define TIEMPO_PARA_DORMIR_MS   60000   // 1 minuto sin actividad -> se duerme
+#define TIEMPO_PARA_DORMIR_MS   20000   // 20 s sin actividad -> se duerme
 #define PARPADEO_MIN_MS         2000
 #define PARPADEO_MAX_MS         6000
-#define VISTAZO_MIN_MS          6000    // cada cuánto mira de reojo
+#define VISTAZO_MIN_MS          6000
 #define VISTAZO_MAX_MS          14000
-#define DURACION_VISTAZO_MIN_MS 600     // cuánto tiempo se queda mirando al costado
+#define DURACION_VISTAZO_MIN_MS 600
 #define DURACION_VISTAZO_MAX_MS 1200
 #define PROB_DOBLE_PARPADEO     20      // % de veces que parpadea dos veces
-#define TIEMPO_PULSACION_LARGA_MS 1000  // mantener el touch 1 s para hablar
 
-enum Zona { ZONA_NINGUNA, ZONA_MUY_CERCA, ZONA_CERCA, ZONA_MEDIA, ZONA_LEJOS, ZONA_REPOSO };
+// ===== Ajustes del touch =====
+#define TIEMPO_PULSACION_LARGA_MS 1000  // mantener 1 s = hablar
+#define TOUCH_TRABADO_MS          5000  // más de 5 s apretado = trabado
+
+// ===== Ajustes de proximidad =====
+#define CAMBIO_EXPRESION_MS     4000    // misma zona: cambia de cara cada 4 s
+#define CONFIRMACIONES_ZONA     2       // lecturas seguidas para aceptar una zona nueva
+#define CONFIRMACIONES_REPOSO   4       // más lecturas para pasar a reposo
+#define DURACION_TRISTEZA_MS    2500
+
+// El orden importa: de más cerca a más lejos
+enum Zona { ZONA_NINGUNA, ZONA_INTIMA, ZONA_MUY_CERCA, ZONA_CERCA, ZONA_MEDIA, ZONA_LEJOS, ZONA_REPOSO };
 enum EstadoReposo { DESPIERTO, MIRANDO_COSTADO, DORMIDO };
 
 static Zona zona_anterior = ZONA_NINGUNA;
+static Zona ultima_zona_real = ZONA_REPOSO;
+static Zona zona_candidata = ZONA_NINGUNA;
+static int confirmaciones = 0;
 static EstadoReposo estado_reposo = DESPIERTO;
 
 static unsigned long proximo_parpadeo = 0;
@@ -33,8 +46,24 @@ static unsigned long proximo_vistazo = 0;
 static unsigned long fin_vistazo = 0;
 static unsigned long ultima_actividad = 0;
 static unsigned long reposo_bloqueado_hasta = 0;
-static bool pedido_voz = false;      // se mantuvo el touch para hablar
-static bool ignorar_touch = false;   // ignora el touch hasta que lo suelten
+static unsigned long proximo_cambio_expresion = 0;
+
+static bool pedido_voz = false;
+static bool ignorar_touch = false;
+static unsigned long ignorar_desde = 0;
+
+// ===== Caras posibles por zona =====
+typedef void (*FuncionCara)(void);
+
+static FuncionCara caras_intima[]    = { dibujar_ojos_furiosos,     dibujar_en_shock,      dibujar_ojos_asustados };
+static FuncionCara caras_muy_cerca[] = { dibujar_ojos_sorprendidos, dibujar_boquiabiertos, dibujar_timidos };
+static FuncionCara caras_cerca[]     = { dibujar_ojos_interesados,  dibujar_fascinados,    dibujar_investigadores };
+static FuncionCara caras_media[]     = { dibujar_ojos_felices,      dibujar_confiados,     dibujar_ojos_enamorados };
+static FuncionCara caras_lejos[]     = { dibujar_ojos_neutros,      dibujar_desconfiados,  dibujar_mirando_fijamente };
+
+#define CANTIDAD(lista) (sizeof(lista) / sizeof(lista[0]))
+
+static int ultima_cara = -1;
 
 // true si ya llegó el momento 't' (funciona aunque millis() se desborde)
 static bool llego(unsigned long t)
@@ -57,10 +86,37 @@ static void registrar_actividad(void)
     ultima_actividad = millis();
 }
 
+// Dibuja una cara al azar de la zona (distinta de la anterior)
+static void dibujar_cara_de_zona(Zona zona)
+{
+    FuncionCara* lista;
+    int n;
+
+    switch (zona)
+    {
+        case ZONA_INTIMA:    lista = caras_intima;    n = CANTIDAD(caras_intima);    break;
+        case ZONA_MUY_CERCA: lista = caras_muy_cerca; n = CANTIDAD(caras_muy_cerca); break;
+        case ZONA_CERCA:     lista = caras_cerca;     n = CANTIDAD(caras_cerca);     break;
+        case ZONA_MEDIA:     lista = caras_media;     n = CANTIDAD(caras_media);     break;
+        case ZONA_LEJOS:     lista = caras_lejos;     n = CANTIDAD(caras_lejos);     break;
+        default: return;
+    }
+
+    int i = random(n);
+    if (n > 1 && i == ultima_cara)
+    {
+        i = (i + 1) % n;   // no repetir la misma cara
+    }
+    ultima_cara = i;
+
+    lista[i]();
+    proximo_cambio_expresion = millis() + CAMBIO_EXPRESION_MS;
+}
+
 void reactividad_mostrar_emocion_temporal(unsigned long ms)
 {
     reposo_bloqueado_hasta = millis() + ms;
-    zona_anterior = ZONA_NINGUNA;   // al terminar, vuelve a dibujar el reposo
+    zona_anterior = ZONA_NINGUNA;   // al terminar, vuelve a dibujar
     estado_reposo = DESPIERTO;
     registrar_actividad();
 }
@@ -81,16 +137,14 @@ static void actualizar_reposo(void)
     switch (estado_reposo)
     {
         case DESPIERTO:
-            // ¿Mucho tiempo sin actividad? -> dormir
             if (millis() - ultima_actividad >= TIEMPO_PARA_DORMIR_MS)
             {
-                dormir();   // cansados -> descansando
+                dormir();
                 estado_reposo = DORMIDO;
                 Serial.println("[REPOSO] Durmiendo...");
                 break;
             }
 
-            // ¿Toca mirar de reojo?
             if (llego(proximo_vistazo))
             {
                 if (random(2) == 0) dibujar_mirada_reojo();
@@ -101,7 +155,6 @@ static void actualizar_reposo(void)
                 break;
             }
 
-            // ¿Toca parpadear?
             if (llego(proximo_parpadeo))
             {
                 parpadeo();
@@ -125,25 +178,39 @@ static void actualizar_reposo(void)
             break;
 
         case DORMIDO:
-            // Se queda con los ojos cerrados hasta que lo toquen
             break;
     }
 }
 
 void actualizar_emocion_por_proximidad(int distancia)
 {
-       // ===== Touch =====
+    // ===== Touch =====
+    bool touch = touch_presionado();
+
     // Si ya se usó el toque, esperar a que lo suelten antes de aceptar otro
     if (ignorar_touch)
     {
-        if (touch_presionado())
+        if (!touch)
+        {
+            ignorar_touch = false;
+        }
+        else if (millis() - ignorar_desde < TOUCH_TRABADO_MS)
         {
             return;
         }
-        ignorar_touch = false;
+        else
+        {
+            static bool avisado = false;
+            if (!avisado)
+            {
+                Serial.println("[TOUCH] Parece trabado, se ignora");
+                avisado = true;
+            }
+            touch = false;
+        }
     }
 
-    if (touch_presionado())
+    if (touch)
     {
         registrar_actividad();
 
@@ -154,7 +221,6 @@ void actualizar_emocion_por_proximidad(int distancia)
         }
         else
         {
-            // Medir cuánto tiempo lo mantiene apretado (máximo 1 s)
             unsigned long inicio = millis();
             while (touch_presionado() && millis() - inicio < TIEMPO_PULSACION_LARGA_MS)
             {
@@ -163,20 +229,19 @@ void actualizar_emocion_por_proximidad(int distancia)
 
             if (touch_presionado())
             {
-                // Sigue apretado después de 1 s: quiere hablar
                 Serial.println("[TOUCH] Pulsacion larga: modo voz");
                 pedido_voz = true;
             }
             else
             {
-                // Lo soltó antes: toque corto
                 ejecutar_animacion_calabazas();
             }
         }
 
-        ignorar_touch = true;          // no repetir mientras siga apretado
+        ignorar_touch = true;
+        ignorar_desde = millis();
         estado_reposo = DESPIERTO;
-        zona_anterior = ZONA_NINGUNA;  // fuerza a redibujar
+        zona_anterior = ZONA_NINGUNA;
         return;
     }
 
@@ -186,7 +251,7 @@ void actualizar_emocion_por_proximidad(int distancia)
         return;
     }
 
-    //Si està dormido, ignora la distancia, solo hasta tocar el touch
+    // ===== Dormido: solo el touch lo despierta =====
     if (estado_reposo == DORMIDO)
     {
         return;
@@ -194,30 +259,82 @@ void actualizar_emocion_por_proximidad(int distancia)
 
     // ===== Zona según distancia =====
     Zona zona;
-    if (distancia <= 0)       zona = ZONA_REPOSO;
-    else if (distancia <= 10) zona = ZONA_MUY_CERCA;
-    else if (distancia <= 30) zona = ZONA_CERCA;
-    else if (distancia <= 70) zona = ZONA_MEDIA;
-    else                      zona = ZONA_LEJOS;
+    if (distancia <= 0 || distancia > 120) zona = ZONA_REPOSO;
+    else if (distancia < 8)                zona = ZONA_INTIMA;
+    else if (distancia < 20)               zona = ZONA_MUY_CERCA;
+    else if (distancia < 40)               zona = ZONA_CERCA;
+    else if (distancia < 70)               zona = ZONA_MEDIA;
+    else                                   zona = ZONA_LEJOS;
 
+    // ===== Confirmar la zona (evita saltos por lecturas sueltas) =====
+    if (zona_anterior != ZONA_NINGUNA && zona != zona_anterior)
+    {
+        if (zona == zona_candidata)
+        {
+            confirmaciones++;
+        }
+        else
+        {
+            zona_candidata = zona;
+            confirmaciones = 1;
+        }
+
+        int necesarias = (zona == ZONA_REPOSO) ? CONFIRMACIONES_REPOSO : CONFIRMACIONES_ZONA;
+        if (confirmaciones < necesarias)
+        {
+            zona = zona_anterior;   // todavía no: mantener la zona actual
+        }
+    }
+    else
+    {
+        zona_candidata = ZONA_NINGUNA;
+        confirmaciones = 0;
+    }
+
+    // ===== Cambió de zona =====
     if (zona != zona_anterior)
     {
+        Zona previa = ultima_zona_real;
         zona_anterior = zona;
+        ultima_zona_real = zona;
 
-        switch (zona)
+        // Se acercaron de golpe desde lejos: susto
+        if (zona <= ZONA_MUY_CERCA && previa >= ZONA_LEJOS)
         {
-            case ZONA_MUY_CERCA: dibujar_ojos_furiosos();    registrar_actividad(); break;
-            case ZONA_CERCA:     dibujar_ojos_interesados(); registrar_actividad(); break;
-            case ZONA_MEDIA:     dibujar_ojos_descansando(); registrar_actividad(); break;
-            case ZONA_LEJOS:     dibujar_ojos_neutros();     break;
-            case ZONA_REPOSO:
-                dibujar_ojos_neutros();
-                estado_reposo = DESPIERTO;
-                programar_parpadeo();
-                programar_vistazo();
-                break;
-            default: break;
+            Serial.println("[PROX] Susto: se acercaron de golpe");
+            sorpresa();
+            registrar_actividad();
+            zona_anterior = ZONA_NINGUNA;   // después dibuja la cara de la zona
+            return;
         }
+
+        // Estaban cerca y se fueron: tristeza
+        if (zona == ZONA_REPOSO && previa <= ZONA_CERCA)
+        {
+            Serial.println("[PROX] Tristeza: se fueron");
+            dibujar_ojos_tristes();
+            reactividad_mostrar_emocion_temporal(DURACION_TRISTEZA_MS);
+            return;
+        }
+
+        if (zona == ZONA_REPOSO)
+        {
+            dibujar_ojos_neutros();
+            estado_reposo = DESPIERTO;
+            programar_parpadeo();
+            programar_vistazo();
+        }
+        else
+        {
+            dibujar_cara_de_zona(zona);
+            registrar_actividad();
+        }
+    }
+    // ===== Misma zona por un rato: cambiar de expresión =====
+    else if (zona != ZONA_REPOSO && llego(proximo_cambio_expresion))
+    {
+        dibujar_cara_de_zona(zona);
+        registrar_actividad();
     }
 
     if (zona == ZONA_REPOSO)
