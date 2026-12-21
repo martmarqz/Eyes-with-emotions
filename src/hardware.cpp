@@ -22,7 +22,7 @@ void inicializar_hardware(void)
     inicializar_sensor_movimiento();
     inicializar_amplificador();
     inicializar_microfono();
-    inicializar_microsd();
+    //inicializar_microsd();
     inicializar_touch();
     inicializar_interruptor();
 
@@ -79,7 +79,7 @@ void inicializar_microsd(void)
 {
     SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
 
-    if(!SD.begin(SD_CS))
+        if(!SD.begin(SD_CS, SPI, 4000000, "/sd", 5, false))   // true = formatear si no tiene formato válido
     {
         Serial.println("Micro SD no detectada...\nEl robot seguira sin ella.");
     }
@@ -88,6 +88,7 @@ void inicializar_microsd(void)
         Serial.println("Micro SD conectada y lista...");
     }
 }
+
 
 void inicializar_touch(void)
 {

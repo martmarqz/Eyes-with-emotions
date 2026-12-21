@@ -10,6 +10,7 @@
 #include "status.h"
 #include "animation.h"
 #include "special.h"
+#include "sonidos.h"
 
 // ===== Ajustes del modo reposo =====
 #define TIEMPO_PARA_DORMIR_MS   20000   // 20 s sin actividad -> se duerme
@@ -140,6 +141,7 @@ static void actualizar_reposo(void)
             if (millis() - ultima_actividad >= TIEMPO_PARA_DORMIR_MS)
             {
                 dormir();
+                reproducir_sonido("dormir");
                 estado_reposo = DORMIDO;
                 Serial.println("[REPOSO] Durmiendo...");
                 break;
@@ -218,6 +220,7 @@ void actualizar_emocion_por_proximidad(int distancia)
         {
             Serial.println("[REPOSO] Despertando!");
             despertar_golpe();
+            reproducir_sonido("despertar");
         }
         else
         {
@@ -234,6 +237,7 @@ void actualizar_emocion_por_proximidad(int distancia)
             }
             else
             {
+                reproducir_sonido("miau");
                 ejecutar_animacion_calabazas();
             }
         }

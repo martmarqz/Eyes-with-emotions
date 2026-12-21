@@ -6,6 +6,8 @@
 #include "config.h"
 #include "command_router.h"
 #include "status.h"
+#include <WiFi.h>
+#include "sonidos.h"
 
 static int nivel_centro = 2048;
 
@@ -142,6 +144,14 @@ bool voz_procesar()
     if (!resultado)
     {
         Serial.println("[VOZ] ERROR: fallo la comunicacion con el servidor");
+    
+        if (!resultado)
+        {
+        Serial.println("[VOZ] ERROR: fallo la comunicacion con el servidor");
+        reproducir_sonido(WiFi.status() == WL_CONNECTED ? "sinserv" : "sinwifi");
+        return false;
+        }
+        
         return false;
     }
 

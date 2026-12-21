@@ -10,12 +10,15 @@
 #include "config.h"
 #include "special.h"
 #include "status.h"
+#include "sonidos.h"
 
 void setup()
 {
     Serial.begin(115200);
 
     inicializar_hardware();
+
+    inicializar_sonidos();
 
     inicializar_especial();
 
@@ -30,6 +33,8 @@ void setup()
     Serial.println(
         "Sistema de voz listo"
     );
+
+    reproducir_sonido("hola");
 }
 
 
@@ -53,6 +58,14 @@ void loop()
 
 
     bool quiere_hablar = reactividad_pedido_voz() || digitalRead(SWITCH_PIN) == LOW;
+
+    // Quiere hablar pero no hay WiFi: avisar con voz
+    if (quiere_hablar && !wifi_conectado())
+    {
+        dibujar_error_wifi();
+        reproducir_sonido("sinwifi");
+        reactividad_mostrar_emocion_temporal(3000);
+    }
 
     if (wifi_conectado() && quiere_hablar)
     {
