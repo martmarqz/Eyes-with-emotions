@@ -2,4 +2,4 @@ fastapi
 uvicorn
 groq
 edge-tts
-pygame
+miniaudio

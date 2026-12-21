@@ -1,23 +1,29 @@
-#Herramientas
-import io #Permite manejar datos en la memoria
-import edge_tts #convierte de texto a voz
-import pygame #reproduce el sonido
+# Convierte el texto de la respuesta en audio para el parlante del robot
+import edge_tts   # texto a voz (voces de Microsoft)
+import miniaudio  # convierte el MP3 a audio "crudo"
 
-#Enciende y prepara el sistema de audio del programa, para que emita sonido
-pygame.mixer.init()
+VOZ = "es-CL-CatalinaNeural"
+SAMPLE_RATE = 16000   # tiene que coincidir con el ESP32
 
 
-async def hablar_respuesta(texto: str): # Recibe el textoa leer
+async def generar_audio_pcm(texto: str) -> bytes:
+    """Devuelve el audio en PCM 16 bits, mono, 16 kHz (listo para el ESP32)."""
     if not texto:
-        return
-    comunicador = edge_tts.Communicate(texto, voice="es-CL-CatalinaNeural") # Configura el entorno de voz
-    audio_bytes = b"" #Crea un espacio en la memoria donde se guarda el audio
-    async for chunk in comunicador.stream(): #Recibe y procesa fragmentos de audio y los reproduce inmediatamente
-        if chunk["type"] == "audio": #Se asegura de que sea audio puro y los agrega en la memoria que los dejamos
-            audio_bytes += chunk["data"] 
+        return b""
 
-    if audio_bytes: #Verifica que el paso anterior no falle
-        sonido = pygame.mixer.Sound(io.BytesIO(audio_bytes)) # Lo transforma en un sonido que la maquina entienda
-        sonido.play() #Activa los altavoces y reproduce el texto hablando
+    comunicador = edge_tts.Communicate(texto, voice=VOZ)
+    mp3 = b""
+    async for chunk in comunicador.stream():
+        if chunk["type"] == "audio":
+            mp3 += chunk["data"]
 
-#Lee texto en voz alta
+    if not mp3:
+        return b""
+
+    decodificado = miniaudio.decode(
+        mp3,
+        output_format=miniaudio.SampleFormat.SIGNED16,
+        nchannels=1,
+        sample_rate=SAMPLE_RATE,
+    )
+    return decodificado.samples.tobytes()
